@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+.DS_Store
+.idea/
+.vscode/
+# Los datos se generan localmente; nunca se versionan
+data/
+*.parquet
+*.csv
+*.sql
+*.tar
+.streamlit/secrets.toml
