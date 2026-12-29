@@ -16,6 +16,16 @@ geolocalización, ejecución en anaquel y sell out. Construido con **DuckDB, Par
 | Ejecución de Marca | Planograma, agotados, venta cero y precios contra la competencia |
 | Sell Out | Tendencia mensual, rankings, canales y comparativo anual |
 
+## Capturas
+
+| Operación Global | Ejecución de Marca |
+|---|---|
+| [![Indicadores de visitas y horarios, y tabla de cumplimiento por equipo](docs/capturas/operacion_global.png)](docs/capturas/operacion_global.png) | [![Indicadores de planograma y agotados, con gráficas por marca y tienda](docs/capturas/ejecucion_marca.png)](docs/capturas/ejecucion_marca.png) |
+
+| Monitor Geo | Sell Out |
+|---|---|
+| [![Mapa de México con las visitas clasificadas por distancia a la tienda](docs/capturas/monitor_geo.png)](docs/capturas/monitor_geo.png) | [![Indicadores de venta y tendencia mensual del monto](docs/capturas/sell_out.png)](docs/capturas/sell_out.png) |
+
 ## Arquitectura
 
 ```
@@ -61,6 +71,7 @@ Cubren los KPIs, la autenticación, la consistencia del pipeline y la ejecución
 ```
 app/     Páginas de Streamlit y autenticación
 etl/     Generador sintético, normalización y agregación
+docs/    Capturas de los dashboards
 kpis/    Lógica de negocio
 tests/   Pruebas
 ```
