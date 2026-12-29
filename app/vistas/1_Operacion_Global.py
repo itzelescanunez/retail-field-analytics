@@ -14,6 +14,7 @@ import io
 import plotly.express as px
 from datetime import date
 from config import parquet, CLIENTES, parquet_actividad_dia
+from kpis.operacion import detalle_por_equipo, kpi_operacion
 
 st.set_page_config(page_title="Operación Global", layout="wide")
 
@@ -268,72 +269,24 @@ if df.empty:
 # ─────────────────────────────────────────
 st.markdown('<p class="section-title">Resumen general</p>', unsafe_allow_html=True)
 
-total_plan       = int(df["plan"].sum())
-total_real       = int(df["realizadas_total"].sum())
-total_promotores = df["usuario_id"].nunique()
-pct_visitas_gen  = round(total_real * 100 / total_plan, 0) if total_plan else 0
-
-# Calcular promedios globales ponderados
-avg_seg_inicio  = df[df["hora_inicio"].notna()]["hora_inicio"].apply(
-    lambda x: int(x[:2])*3600 + int(x[3:5])*60 if x and len(x)==5 else None
-).mean()
-avg_seg_fin     = df[df["hora_fin"].notna()]["hora_fin"].apply(
-    lambda x: int(x[:2])*3600 + int(x[3:5])*60 if x and len(x)==5 else None
-).mean()
-
-def seg_to_hhmm(seg):
-    if seg is None or pd.isna(seg): return "—"
-    s = int(seg)
-    return f"{s//3600:02d}:{(s%3600)//60:02d}"
-
-pct_inicio_gen = round(df["pct_inicio"].mean(), 0) if not df["pct_inicio"].isna().all() else 0
-pct_fin_gen    = round(df["pct_fin"].mean(), 0)    if not df["pct_fin"].isna().all() else 0
+kpis = kpi_operacion(df)
 
 col1, col2, col3, col4, col5, col6 = st.columns(6)
-metric_card(col1, "Promotores activos",  f"{total_promotores:,}")
-metric_card(col2, "Hora inicio prom",    seg_to_hhmm(avg_seg_inicio),
-            sub=f"{int(pct_inicio_gen)}% cump.")
-metric_card(col3, "Hora fin prom",       seg_to_hhmm(avg_seg_fin),
-            sub=f"{int(pct_fin_gen)}% ≥8hrs")
-metric_card(col4, "Visitas planeadas",   f"{total_plan:,}")
-metric_card(col5, "Visitas realizadas",  f"{total_real:,}",
-            sub=f"{int(pct_visitas_gen)}% cump.")
+metric_card(col1, "Promotores activos",  f"{kpis['promotores']:,}")
+metric_card(col2, "Hora inicio prom",    kpis["hora_inicio"], sub=f"{kpis['pct_inicio']}% cump.")
+metric_card(col3, "Hora fin prom",       kpis["hora_fin"],    sub=f"{kpis['pct_fin']}% ≥8hrs")
+metric_card(col4, "Visitas planeadas",   f"{kpis['plan']:,}")
+metric_card(col5, "Visitas realizadas",  f"{kpis['realizadas']:,}", sub=f"{kpis['pct_visitas']}% cump.")
 metric_card(col6, "Ausencias",           f"{ausencias:,}")
 
 st.divider()
 
 # Segunda fila de KPIs de tiempos
-def safe_int(v):
-    try:
-        return int(v) if pd.notna(v) else 0
-    except:
-        return 0
-
-def hhmm_to_min(x):
-    try:
-        if not x or not isinstance(x, str) or len(x) != 5:
-            return None
-        return int(x[:2]) * 60 + int(x[3:5])
-    except:
-        return None
-
-avg_lab  = df["t_laborado"].apply(hhmm_to_min).mean()
-avg_tras = df["t_traslado"].apply(hhmm_to_min).mean()
-avg_pdv  = df["t_pdv"].apply(hhmm_to_min).mean()
-avg_prom = df["visitas_prom"].mean()
-
-def min_to_hhmm(mins):
-    if mins is None or pd.isna(mins): return "—"
-    m = int(mins)
-    return f"{m//60:02d}:{m%60:02d}"
-
 col1, col2, col3, col4 = st.columns(4)
-metric_card(col1, "T. laborado prom",   min_to_hhmm(avg_lab))
-metric_card(col2, "T. traslados prom",  min_to_hhmm(avg_tras),
-            sub=f"{safe_int(df['pct_traslado'].mean())}% de jornada")
-metric_card(col3, "T. en PDV prom",     min_to_hhmm(avg_pdv),
-            sub=f"{safe_int(df['pct_pdv'].mean())}% de jornada")
-metric_card(col4, "Visitas prom/día",   f"{avg_prom:.1f}")
+metric_card(col1, "T. laborado prom",   kpis["t_laborado"])
+metric_card(col2, "T. traslados prom",  kpis["t_traslado"], sub=f"{kpis['pct_traslado']}% de jornada")
+metric_card(col3, "T. en PDV prom",     kpis["t_pdv"],      sub=f"{kpis['pct_pdv']}% de jornada")
+metric_card(col4, "Visitas prom/día",   f"{kpis['visitas_prom']:.1f}")
 
 st.divider()
 
@@ -342,26 +295,7 @@ st.divider()
 # ─────────────────────────────────────────
 st.markdown('<p class="section-title">Detalle por equipo</p>', unsafe_allow_html=True)
 
-df_equipo = df.groupby("entidad").agg(
-    promotores    =("usuario_id",       "nunique"),
-    plan          =("plan",             "sum"),
-    realizadas    =("realizadas_total", "sum"),
-    tareas_realizadas=("tareas_realizadas", "sum"),
-    ausencias     =("ausencias",        "sum"),
-).reset_index()
-df_equipo["pct_visitas"] = (df_equipo["realizadas"] / df_equipo["plan"] * 100).round(0)
-
-# Calcular promedios de tiempos por equipo desde df
-for col_t in ["hora_inicio","hora_fin","t_laborado","t_traslado","t_pdv"]:
-    df_equipo[col_t] = df.groupby("entidad")[col_t].apply(
-        lambda s: min_to_hhmm(s.apply(hhmm_to_min).mean())
-    ).values
-
-df_equipo["pct_inicio"] = df.groupby("entidad")["pct_inicio"].mean().round(0).values
-df_equipo["pct_fin"]    = df.groupby("entidad")["pct_fin"].mean().round(0).values
-df_equipo["pct_traslado"] = df.groupby("entidad")["pct_traslado"].mean().round(0).values
-df_equipo["pct_pdv"]    = df.groupby("entidad")["pct_pdv"].mean().round(0).values
-df_equipo["visitas_prom"] = df.groupby("entidad")["visitas_prom"].mean().round(1).values
+df_equipo = detalle_por_equipo(df)
 
 # Renderizar tabla HTML de equipo
 def render_tabla_equipo(df_eq):
@@ -527,10 +461,10 @@ if st.button("📥 Generar Excel"):
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         # General
         pd.DataFrame([{
-            "Promotores activos":   total_promotores,
-            "Visitas planeadas":    total_plan,
-            "Visitas realizadas":   total_real,
-            "% Cumplimiento":       pct_visitas_gen,
+            "Promotores activos":   kpis["promotores"],
+            "Visitas planeadas":    kpis["plan"],
+            "Visitas realizadas":   kpis["realizadas"],
+            "% Cumplimiento":       kpis["pct_visitas"],
             "Ausencias":            ausencias,
         }]).to_excel(writer, sheet_name="Resumen general", index=False)
         # Por equipo

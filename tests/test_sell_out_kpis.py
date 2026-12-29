@@ -14,6 +14,11 @@ from kpis.sell_out import (
     tendencia_mensual_inventario,
     catalogo_resumen,
     productos_por_marca,
+    filtrar_periodo,
+    kpi_sell_out_mes,
+    tendencia_mes,
+    ranking_por,
+    comparativo_anual,
 )
 
 # ─────────────────────────────────────────
@@ -180,3 +185,46 @@ def test_productos_por_marca_columnas(df_productos):
 def test_productos_por_marca_orden(df_productos):
     result = productos_por_marca(df_productos)
     assert result.iloc[0]["total"] >= result.iloc[1]["total"]
+
+# ─────────────────────────────────────────
+# TESTS — agregado mensual
+# ─────────────────────────────────────────
+
+@pytest.fixture
+def df_mes():
+    return pd.DataFrame({
+        "anio":        [2024, 2025, 2025, 2025],
+        "mes":         [1, 1, 1, 2],
+        "producto_id": [1, 1, 2, 1],
+        "producto":    ["A", "A", "B", "A"],
+        "monto":       [100.0, 200.0, 50.0, 250.0],
+        "piezas":      [10, 20, 5, 25],
+        "pdvs":        [2, 4, 1, 5],
+    })
+
+def test_filtrar_periodo_cruza_anios(df_mes):
+    assert len(filtrar_periodo(df_mes, (2024, 1), (2025, 1))) == 3
+    assert len(filtrar_periodo(df_mes, (2024, 2), (2024, 12))) == 0
+
+def test_kpi_sell_out_mes(df_mes):
+    assert kpi_sell_out_mes(df_mes) == {
+        "monto": 600, "piezas": 60, "pdv_producto": 12, "productos": 2, "monto_por_pdv": 50}
+
+def test_kpi_sell_out_mes_vacio(df_mes):
+    result = kpi_sell_out_mes(df_mes.head(0))
+    assert result["monto"] == 0
+    assert result["monto_por_pdv"] == 0
+
+def test_tendencia_mes(df_mes):
+    result = tendencia_mes(df_mes)
+    assert result["periodo"].tolist() == ["2024-01", "2025-01", "2025-02"]
+    assert result["monto"].tolist() == [100, 250, 250]
+
+def test_ranking_por(df_mes):
+    result = ranking_por(df_mes, "producto", n=1)
+    assert result["producto"].tolist() == ["A"]
+    assert result["monto_total"].tolist() == [550]
+
+def test_comparativo_anual(df_mes):
+    result = comparativo_anual(df_mes, 1)
+    assert dict(zip(result["anio"], result["monto"])) == {2024: 100, 2025: 250}

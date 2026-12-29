@@ -189,3 +189,56 @@ def productos_por_marca(df: pd.DataFrame) -> pd.DataFrame:
         .assign(precio_promedio=lambda x: x["precio_promedio"].round(2))
         .sort_values("total", ascending=False)
     )
+
+
+# ─────────────────────────────────────────
+# SELL OUT MENSUAL — sell_out_mes
+# Agregado por mes, canal, cadena y producto. `pdvs` cuenta tiendas por combinación:
+# al sumarlo se obtienen pares tienda-producto, no tiendas únicas.
+# ─────────────────────────────────────────
+
+def filtrar_periodo(df: pd.DataFrame, inicio: tuple[int, int], fin: tuple[int, int]) -> pd.DataFrame:
+    """Filas entre dos periodos (anio, mes), ambos incluidos."""
+    periodo = df["anio"] * 100 + df["mes"]
+    return df[periodo.between(inicio[0] * 100 + inicio[1], fin[0] * 100 + fin[1])]
+
+
+def kpi_sell_out_mes(df: pd.DataFrame) -> dict:
+    """KPIs resumen del agregado mensual."""
+    monto, pdvs = float(df["monto"].sum()), int(df["pdvs"].sum())
+    return {
+        "monto":         round(monto),
+        "piezas":        int(df["piezas"].sum()),
+        "pdv_producto":  pdvs,
+        "productos":     df["producto_id"].nunique(),
+        "monto_por_pdv": round(monto / pdvs) if pdvs else 0,
+    }
+
+
+def tendencia_mes(df: pd.DataFrame) -> pd.DataFrame:
+    """Monto, piezas y presencia por mes."""
+    res = df.groupby(["anio", "mes"]).agg(
+        monto=("monto", "sum"), piezas=("piezas", "sum"), pdv=("pdvs", "sum"),
+    ).reset_index()
+    res["monto"] = res["monto"].round(0)
+    res["periodo"] = res["anio"].astype(str) + "-" + res["mes"].astype(str).str.zfill(2)
+    return res
+
+
+def ranking_por(df: pd.DataFrame, columnas: str | list[str], n: int | None = None) -> pd.DataFrame:
+    """Totales por una o más columnas, de mayor a menor monto."""
+    res = df.groupby(columnas, dropna=False).agg(
+        monto_total=("monto", "sum"), piezas_total=("piezas", "sum"), pdv=("pdvs", "sum"),
+    ).reset_index()
+    res["monto_total"] = res["monto_total"].round(0)
+    res = res.sort_values("monto_total", ascending=False)
+    return res if n is None else res.head(n)
+
+
+def comparativo_anual(df: pd.DataFrame, mes: int) -> pd.DataFrame:
+    """El mismo mes a lo largo de los años."""
+    res = df[df["mes"] == mes].groupby("anio").agg(
+        monto=("monto", "sum"), piezas=("piezas", "sum"),
+    ).reset_index()
+    res["monto"] = res["monto"].round(0)
+    return res

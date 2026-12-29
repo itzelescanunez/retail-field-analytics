@@ -126,17 +126,20 @@ def kpi_precios(df: pd.DataFrame) -> dict:
     }
 
 
+def agregar_tipo(df: pd.DataFrame) -> pd.DataFrame:
+    """Copia con la columna tipo (Propio / Competencia)."""
+    return df.assign(tipo=df["is_propio"].map(lambda x: "Propio" if int(x or 0) == 1 else "Competencia"))
+
+
 def precio_promedio_por_tipo(df: pd.DataFrame) -> pd.DataFrame:
     """Precio promedio agrupado por tipo (Propio / Competencia)."""
-    df = df.copy()
-    df["tipo"] = df["is_propio"].apply(lambda x: "Propio" if int(x or 0) == 1 else "Competencia")
+    df = agregar_tipo(df)
     return df.groupby("tipo")["precio"].mean().round(2).reset_index()
 
 
 def precio_por_categoria(df: pd.DataFrame) -> pd.DataFrame:
     """Precio promedio por categoría y tipo."""
-    df = df.copy()
-    df["tipo"] = df["is_propio"].apply(lambda x: "Propio" if int(x or 0) == 1 else "Competencia")
+    df = agregar_tipo(df)
     return (
         df[df["categoria"].notna()]
         .groupby(["categoria", "tipo"])["precio"]

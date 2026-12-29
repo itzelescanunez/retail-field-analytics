@@ -12,6 +12,7 @@ import folium
 from streamlit_folium import st_folium
 import plotly.express as px
 from config import CLIENTES, parquet, parquet_geo
+from kpis.geo import anomalias_por, clasificar_visitas, kpi_geo
 import io
 
 st.set_page_config(page_title="Monitor Geolocalización", layout="wide")
@@ -171,7 +172,7 @@ def cargar_visitas(cliente_id, fecha_ini, fecha_fin,
                    estado_sel, municipio_sel, cadena_sel, ruta_sel):
     where = filtro_where(fecha_ini, fecha_fin,
                          estado_sel, municipio_sel, cadena_sel, ruta_sel)
-    return con.execute(f"""
+    return get_con_geo(cliente_id).execute(f"""
         SELECT
             g.usuario_id,
             u.user_real_name                                    AS promotor,
@@ -213,27 +214,17 @@ if df.empty:
     st.stop()
 
 # ── Clasificar distancias ─────────────────
-def clasificar(d):
-    if pd.isna(d):               return "Sin dato"
-    if d <= umbral_amarillo:     return "En rango"
-    if d <= umbral_rojo:         return "Alerta"
-    return "Crítico"
-
-df["estado_geo"] = df["distancia_metros"].apply(clasificar)
+df["estado_geo"] = clasificar_visitas(df, umbral_amarillo, umbral_rojo)
 
 # ── KPIs ──────────────────────────────────
-total        = len(df)
-en_rango     = (df["estado_geo"] == "En rango").sum()
-alerta       = (df["estado_geo"] == "Alerta").sum()
-critico      = (df["estado_geo"] == "Crítico").sum()
-pct_en_rango = round(en_rango / total * 100, 1) if total else 0
+kpis = kpi_geo(df)
 
 col1, col2, col3, col4, col5 = st.columns(5)
-metric_card(col1, "Total visitas geo", f"{total:,}")
-metric_card(col2, "En rango",          f"{en_rango:,}",    "#22C55E")
-metric_card(col3, "% en rango",        f"{pct_en_rango}%", "#22C55E")
-metric_card(col4, "Alerta",            f"{alerta:,}",      "#F59E0B")
-metric_card(col5, "Crítico",           f"{critico:,}",     "#EF4444")
+metric_card(col1, "Total visitas geo", f"{kpis['total']:,}")
+metric_card(col2, "En rango",          f"{kpis['en_rango']:,}",    "#22C55E")
+metric_card(col3, "% en rango",        f"{kpis['pct_en_rango']}%", "#22C55E")
+metric_card(col4, "Alerta",            f"{kpis['alerta']:,}",      "#F59E0B")
+metric_card(col5, "Crítico",           f"{kpis['critico']:,}",     "#EF4444")
 
 st.divider()
 
@@ -275,8 +266,8 @@ if not df_mapa.empty:
 
     st_folium(mapa, width="stretch", height=500)
 else:
-    st.info(f"Sin coordenadas de PDV para mostrar en el mapa.")
-    st.caption(f"Total visitas cargadas: {total:,} · Con coordenadas PDV: {len(df_mapa):,}")
+    st.info("Sin coordenadas de PDV para mostrar en el mapa.")
+    st.caption(f"Total visitas cargadas: {kpis['total']:,} · Con coordenadas PDV: {len(df_mapa):,}")
 
 st.divider()
 
@@ -286,16 +277,7 @@ st.markdown('<p class="section-title">Análisis de anomalías</p>', unsafe_allow
 tab1, tab2, tab3 = st.tabs(["Por promotor", "Por ruta", "Detalle críticos"])
 
 with tab1:
-    df_prom = df.groupby("promotor").agg(
-        visitas      =("usuario_id",       "count"),
-        criticas     =("estado_geo", lambda x: (x=="Crítico").sum()),
-        alertas      =("estado_geo", lambda x: (x=="Alerta").sum()),
-        dist_promedio=("distancia_metros", "mean")
-    ).reset_index()
-    df_prom["pct_anomalas"] = round(
-        (df_prom["criticas"] + df_prom["alertas"]) / df_prom["visitas"] * 100, 1
-    )
-    df_prom = df_prom.sort_values("criticas", ascending=False)
+    df_prom = anomalias_por(df, "promotor")
     fig = px.bar(df_prom.head(15), x="promotor", y=["criticas", "alertas"],
                  color_discrete_map={"criticas":"#EF4444", "alertas":"#F59E0B"},
                  barmode="stack", height=380)
@@ -303,12 +285,7 @@ with tab1:
     st.plotly_chart(fig, width="stretch")
 
 with tab2:
-    df_ruta = df.groupby("ruta").agg(
-        visitas =("usuario_id", "count"),
-        criticas=("estado_geo", lambda x: (x=="Crítico").sum()),
-        alertas =("estado_geo", lambda x: (x=="Alerta").sum()),
-    ).reset_index()
-    df_ruta = df_ruta.sort_values("criticas", ascending=False)
+    df_ruta = anomalias_por(df, "ruta")
     fig = px.bar(df_ruta.head(15), x="ruta", y=["criticas", "alertas"],
                  color_discrete_map={"criticas":"#EF4444", "alertas":"#F59E0B"},
                  barmode="stack", height=380)
@@ -338,7 +315,7 @@ def detalle_visitas(cliente_id, fecha_ini, fecha_fin,
                     estado_sel, municipio_sel, cadena_sel, ruta_sel):
     where = filtro_where(fecha_ini, fecha_fin,
                          estado_sel, municipio_sel, cadena_sel, ruta_sel)
-    return con.execute(f"""
+    return get_con_geo(cliente_id).execute(f"""
         SELECT
             g.dia                                               AS fecha,
             u.user_real_name                                    AS promotor,
@@ -353,19 +330,6 @@ def detalle_visitas(cliente_id, fecha_ini, fecha_fin,
                 POWER((g.lon_checkin - g.lon_pdv)
                     * COS(RADIANS(g.lat_pdv)), 2)
             ), 0)                                               AS distancia_metros,
-            CASE
-                WHEN ROUND(111320 * SQRT(
-                    POWER(g.lat_checkin - g.lat_pdv, 2) +
-                    POWER((g.lon_checkin - g.lon_pdv)
-                        * COS(RADIANS(g.lat_pdv)), 2)
-                ), 0) <= {umbral_amarillo} THEN 'En rango'
-                WHEN ROUND(111320 * SQRT(
-                    POWER(g.lat_checkin - g.lat_pdv, 2) +
-                    POWER((g.lon_checkin - g.lon_pdv)
-                        * COS(RADIANS(g.lat_pdv)), 2)
-                ), 0) <= {umbral_rojo} THEN 'Alerta'
-                ELSE 'Crítico'
-            END                                                 AS estado_geo,
             g.es_fuera_ruta
         FROM geo g
         LEFT JOIN usuario u ON u.id = g.usuario_id
@@ -387,6 +351,10 @@ with st.spinner("Cargando listado..."):
         st.session_state["mapa_cadena"],
         st.session_state["mapa_ruta"],
     )
+
+# Se clasifica fuera de la consulta en caché para respetar los umbrales actuales
+df_det.insert(df_det.columns.get_loc("es_fuera_ruta"), "estado_geo",
+              clasificar_visitas(df_det, umbral_amarillo, umbral_rojo))
 
 if solo_anomalos:
     df_det = df_det[df_det["estado_geo"].isin(["Alerta", "Crítico"])]

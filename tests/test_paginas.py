@@ -53,3 +53,20 @@ def test_sell_out():
     assert "6/2026" in at.caption[0].value
     at.sidebar.selectbox[0].select_index(1).run()
     assert not at.exception, at.exception
+
+
+def test_umbrales_reclasifican_el_listado(datos):
+    at = abrir("2_Monitor_Geo.py")
+    at.sidebar.button[0].click().run()
+    antes = at.dataframe[1].value["Estatus"].value_counts()
+    at.sidebar.slider[0].set_value(100).run()
+    despues = at.dataframe[1].value["Estatus"].value_counts()
+    assert despues["Alerta"] > antes["Alerta"]
+
+
+@pytest.mark.parametrize("pagina", ["1_Operacion_Global.py", "4_Sell_Out.py"])
+def test_generar_excel(pagina):
+    at = abrir(pagina)
+    boton = next(b for b in at.button if "Excel" in b.label)
+    boton.click().run()
+    assert not at.exception, at.exception

@@ -6,11 +6,11 @@ from app.auth import check_password
 check_password()
 
 import streamlit as st
-import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import duckdb
 from config import parquet
+from kpis import ejecucion as k
 
 # ─────────────────────────────────────────
 # CONFIGURACIÓN
@@ -64,13 +64,11 @@ def cargar_ejecucion(fecha_ini, fecha_fin, marca, cadena):
         filtros += f" AND cadena = '{cadena}'"
     return con.execute(f"""
         SELECT cadena, punto_venta, municipio, estado, marca,
-               SUM(total_visitas)           AS visitas,
-               SUM(cant_sku)                AS sku,
-               SUM(cumple_planograma)        AS planograma,
-               SUM(visitas_con_agotados)     AS vis_agotados,
-               SUM(cant_sku_agotados)        AS sku_agotados,
-               SUM(visitas_con_preagotados)  AS vis_preagotados,
-               SUM(cant_sku_preagotados)     AS sku_preagotados
+               SUM(total_visitas)         AS total_visitas,
+               SUM(cant_sku)              AS cant_sku,
+               SUM(cumple_planograma)     AS cumple_planograma,
+               SUM(cant_sku_agotados)     AS cant_sku_agotados,
+               SUM(cant_sku_preagotados)  AS cant_sku_preagotados
         FROM v_reporte_marca_pdv
         WHERE {filtros}
         GROUP BY cadena, punto_venta, municipio, estado, marca
@@ -95,7 +93,7 @@ def cargar_precios(fecha_ini, fecha_fin, cadena):
     filtros = f"fecha >= '{fecha_ini}' AND fecha <= '{fecha_fin}'"
     if cadena != "Todas":
         filtros += f" AND cadena = '{cadena}'"
-    df = con.execute(f"""
+    return con.execute(f"""
         SELECT producto, categoria, cadena, precio,
                CAST(is_propio AS INTEGER) AS is_propio,
                fecha, promotor
@@ -103,8 +101,6 @@ def cargar_precios(fecha_ini, fecha_fin, cadena):
         WHERE {filtros}
         ORDER BY producto, cadena
     """).df()
-    df["tipo"] = df["is_propio"].apply(lambda x: "Propio" if int(x or 0) == 1 else "Competencia")
-    return df
 
 @st.cache_data(ttl=600)
 def cargar_filtros():
@@ -152,21 +148,14 @@ if df_ejec.empty:
 # ─────────────────────────────────────────
 st.markdown('<p class="section-title">KPIs generales</p>', unsafe_allow_html=True)
 
-total_visitas     = int(df_ejec["visitas"].sum())
-total_sku         = int(df_ejec["sku"].sum())
-total_agotados    = int(df_ejec["sku_agotados"].sum())
-total_preagotados = int(df_ejec["sku_preagotados"].sum())
-pdvs_unicos       = df_ejec["punto_venta"].nunique()
-pct_agotados      = round(total_agotados / total_sku * 100, 1) if total_sku else 0
-pct_preagotados   = round(total_preagotados / total_sku * 100, 1) if total_sku else 0
-pct_planograma    = round(df_ejec["planograma"].sum() / total_visitas * 100, 1) if total_visitas else 0
+kpis = k.kpi_generales(df_ejec)
 
 col1, col2, col3, col4, col5 = st.columns(5)
-col1.metric("PDVs visitados",    f"{pdvs_unicos:,}")
-col2.metric("Total visitas",     f"{total_visitas:,}")
-col3.metric("% Planograma",      f"{pct_planograma}%")
-col4.metric("% SKU agotados",    f"{pct_agotados}%",    delta=f"{total_agotados:,} SKUs",    delta_color="inverse")
-col5.metric("% SKU preagotados", f"{pct_preagotados}%", delta=f"{total_preagotados:,} SKUs", delta_color="inverse")
+col1.metric("PDVs visitados",    f"{kpis['pdvs_unicos']:,}")
+col2.metric("Total visitas",     f"{kpis['total_visitas']:,}")
+col3.metric("% Planograma",      f"{kpis['pct_planograma']}%")
+col4.metric("% SKU agotados",    f"{kpis['pct_agotados']}%",    delta=f"{kpis['total_agotados']:,} SKUs",    delta_color="inverse")
+col5.metric("% SKU preagotados", f"{kpis['pct_preagotados']}%", delta=f"{kpis['total_preagotados']:,} SKUs", delta_color="inverse")
 
 st.divider()
 
@@ -178,8 +167,8 @@ st.markdown('<p class="section-title">Ejecución por marca y PDV</p>', unsafe_al
 col_a, col_b = st.columns(2)
 
 with col_a:
-    df_marca = df_ejec.groupby("marca")["visitas"].sum().reset_index().sort_values("visitas", ascending=True)
-    fig1 = px.bar(df_marca, x="visitas", y="marca", orientation="h",
+    df_marca = k.visitas_por_marca(df_ejec)
+    fig1 = px.bar(df_marca, x="total_visitas", y="marca", orientation="h", labels={"total_visitas": "visitas"},
                   title="Visitas por marca", color="marca",
                   color_discrete_sequence=["#0057FF","#0D9488","#E55B4D","#D97706"])
     fig1.update_layout(showlegend=False, height=300, margin=dict(l=0,r=0,t=40,b=0),
@@ -188,18 +177,18 @@ with col_a:
     st.plotly_chart(fig1, width="stretch")
 
 with col_b:
-    df_plan = df_ejec.groupby("marca").agg(planograma=("planograma","sum"), visitas=("visitas","sum")).reset_index()
-    df_plan["pct"] = (df_plan["planograma"] / df_plan["visitas"] * 100).round(1)
-    fig2 = px.bar(df_plan, x="marca", y="pct", title="% Cumplimiento planograma por marca",
-                  color="marca", color_discrete_sequence=["#0057FF","#0D9488","#E55B4D","#D97706"], text="pct")
+    df_plan = k.cumplimiento_planograma_por_marca(df_ejec)
+    fig2 = px.bar(df_plan, x="marca", y="pct_planograma", labels={"pct_planograma": "pct"}, title="% Cumplimiento planograma por marca",
+                  color="marca", color_discrete_sequence=["#0057FF","#0D9488","#E55B4D","#D97706"], text="pct_planograma")
     fig2.update_traces(texttemplate="%{text}%", textposition="outside")
     fig2.update_layout(showlegend=False, height=300, margin=dict(l=0,r=0,t=40,b=0),
                        plot_bgcolor="white", paper_bgcolor="white", yaxis_range=[0,110])
     st.plotly_chart(fig2, width="stretch")
 
 st.markdown("**Top 10 PDVs por visitas**")
-top_pdv = df_ejec.groupby(["cadena","punto_venta","estado"])["visitas"].sum().reset_index().sort_values("visitas", ascending=False).head(10)
-fig3 = px.bar(top_pdv, x="visitas", y="punto_venta", orientation="h", color="cadena",
+top_pdv = k.top_pdvs_por_visitas(df_ejec)
+fig3 = px.bar(top_pdv, x="total_visitas", y="punto_venta", orientation="h", color="cadena",
+              labels={"total_visitas": "visitas"},
               color_discrete_sequence=px.colors.qualitative.Set2)
 fig3.update_layout(height=320, margin=dict(l=0,r=0,t=10,b=0),
                    plot_bgcolor="white", paper_bgcolor="white",
@@ -216,11 +205,7 @@ st.markdown('<p class="section-title">Agotados y preagotados</p>', unsafe_allow_
 col_c, col_d = st.columns(2)
 
 with col_c:
-    df_agot = df_ejec.groupby("marca").agg(
-        sku_agotados=("sku_agotados","sum"), sku_preagotados=("sku_preagotados","sum"), sku=("sku","sum")
-    ).reset_index()
-    df_agot["pct_agotados"]    = (df_agot["sku_agotados"]    / df_agot["sku"] * 100).round(1)
-    df_agot["pct_preagotados"] = (df_agot["sku_preagotados"] / df_agot["sku"] * 100).round(1)
+    df_agot = k.agotados_por_marca(df_ejec)
     df_melt = df_agot.melt(id_vars="marca", value_vars=["pct_agotados","pct_preagotados"], var_name="tipo", value_name="pct")
     df_melt["tipo"] = df_melt["tipo"].map({"pct_agotados":"Agotados","pct_preagotados":"Preagotados"})
     fig4 = px.bar(df_melt, x="marca", y="pct", color="tipo", barmode="group",
@@ -232,8 +217,8 @@ with col_c:
     st.plotly_chart(fig4, width="stretch")
 
 with col_d:
-    top_agot = df_ejec.groupby("punto_venta")["sku_agotados"].sum().reset_index().sort_values("sku_agotados", ascending=False).head(10)
-    fig5 = px.bar(top_agot, x="sku_agotados", y="punto_venta", orientation="h",
+    top_agot = k.top_pdvs_agotados(df_ejec)
+    fig5 = px.bar(top_agot, x="cant_sku_agotados", labels={"cant_sku_agotados": "sku_agotados"}, y="punto_venta", orientation="h",
                   title="Top 10 PDVs con más SKU agotados", color_discrete_sequence=["#E55B4D"])
     fig5.update_layout(height=320, showlegend=False, margin=dict(l=0,r=0,t=40,b=0),
                        plot_bgcolor="white", paper_bgcolor="white")
@@ -243,17 +228,17 @@ if not df_cero.empty:
     st.markdown("**Productos con venta cero**")
     col_e, col_f = st.columns(2)
     with col_e:
-        ejec_counts = df_cero["ejecutada"].value_counts()
+        estatus = k.estatus_ejecucion(df_cero)
         fig6 = go.Figure(go.Pie(
             labels=["Ejecutada","Pendiente"],
-            values=[ejec_counts.get(1,0), ejec_counts.get(0,0)],
+            values=[estatus["ejecutada"], estatus["pendiente"]],
             hole=0.55, marker_colors=["#0D9488","#E55B4D"]
         ))
         fig6.update_layout(title="Estatus ejecución — venta cero", height=280,
                            margin=dict(l=0,r=0,t=40,b=0), paper_bgcolor="white")
         st.plotly_chart(fig6, width="stretch")
     with col_f:
-        df_cero_marca = df_cero.groupby("marca").size().reset_index(name="registros")
+        df_cero_marca = k.venta_cero_por_marca(df_cero)
         fig7 = px.bar(df_cero_marca, x="marca", y="registros", title="Registros venta cero por marca",
                       color="marca", color_discrete_sequence=["#0057FF","#0D9488","#E55B4D","#D97706","#888780"])
         fig7.update_layout(showlegend=False, height=280, margin=dict(l=0,r=0,t=40,b=0),
@@ -270,8 +255,7 @@ st.markdown('<p class="section-title">Precios — propio vs competencia</p>', un
 if not df_prec.empty:
     col_g, col_h = st.columns(2)
     with col_g:
-        df_tipo = df_prec.groupby("tipo")["precio"].mean().reset_index()
-        df_tipo["precio"] = df_tipo["precio"].round(2)
+        df_tipo = k.precio_promedio_por_tipo(df_prec)
         fig8 = px.bar(df_tipo, x="tipo", y="precio", title="Precio promedio — propio vs competencia",
                       color="tipo", color_discrete_map={"Propio":"#0D9488","Competencia":"#D97706"}, text="precio")
         fig8.update_traces(texttemplate="$%{text:.2f}", textposition="outside")
@@ -280,14 +264,14 @@ if not df_prec.empty:
                            yaxis_range=[0, df_tipo["precio"].max()*1.2])
         st.plotly_chart(fig8, width="stretch")
     with col_h:
-        fig9 = px.box(df_prec[df_prec["precio"].notna()], x="tipo", y="precio",
+        fig9 = px.box(k.agregar_tipo(df_prec[df_prec["precio"].notna()]), x="tipo", y="precio",
                       title="Distribución de precios", color="tipo",
                       color_discrete_map={"Propio":"#0D9488","Competencia":"#D97706"})
         fig9.update_layout(showlegend=False, height=300, margin=dict(l=0,r=0,t=40,b=0),
                            plot_bgcolor="white", paper_bgcolor="white")
         st.plotly_chart(fig9, width="stretch")
 
-    df_cat = df_prec[df_prec["categoria"].notna()].groupby(["categoria","tipo"])["precio"].mean().round(2).reset_index()
+    df_cat = k.precio_por_categoria(df_prec)
     if not df_cat.empty:
         fig10 = px.bar(df_cat, x="categoria", y="precio", color="tipo", barmode="group",
                        title="Precio promedio por categoría",
@@ -303,7 +287,10 @@ st.divider()
 # TABLA DETALLADA
 # ─────────────────────────────────────────
 with st.expander("Ver datos detallados de ejecución"):
-    df_tabla = df_ejec.copy()
+    df_tabla = df_ejec.rename(columns={
+        "total_visitas": "visitas", "cant_sku": "sku", "cumple_planograma": "planograma",
+        "cant_sku_agotados": "sku_agotados", "cant_sku_preagotados": "sku_preagotados",
+    })
     df_tabla["% planograma"]  = (df_tabla["planograma"]      / df_tabla["visitas"] * 100).round(1)
     df_tabla["% agotados"]    = (df_tabla["sku_agotados"]    / df_tabla["sku"]     * 100).round(1)
     df_tabla["% preagotados"] = (df_tabla["sku_preagotados"] / df_tabla["sku"]     * 100).round(1)

@@ -23,7 +23,7 @@ generar_datos_sinteticos.py ──> Parquet crudo ──> pipeline.py (DuckDB) �
                                                   └─ normalizacion.py
 ```
 
-- **Agregados por cliente:** cada dashboard lee solo los archivos que necesita, sin recorrer el detalle.
+- **Agregados por cliente:** los cálculos principales usan resúmenes precalculados, en lugar de recorrer todo el detalle.
 - **Limpieza en SQL:** unifica variantes de captura (`CDMX`, `Distrito Federal`) y repara texto con
   encoding roto (`YucatÃ¡n`). El generador introduce esos errores a propósito.
 - **KPIs como funciones puras:** `kpis/` recibe DataFrames y se prueba sin interfaz ni base de datos.
