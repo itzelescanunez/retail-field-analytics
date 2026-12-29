@@ -1,4 +1,5 @@
 """Pruebas de humo: cada dashboard corre completo con datos sintéticos."""
+import json
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,17 @@ def test_sell_out():
     assert "6/2026" in at.caption[0].value
     at.sidebar.selectbox[0].select_index(1).run()
     assert not at.exception, at.exception
+
+
+def test_sell_out_ejes_legibles():
+    at = abrir("4_Sell_Out.py")
+    figuras = [json.loads(g.proto.spec) for g in at.get("plotly_chart")]
+    ejes = {f["layout"].get("xaxis", {}).get("title", {}).get("text"): f for f in figuras}
+    # Sin "category", el eje de años muestra valores intermedios como 2,022.5
+    assert ejes["Año"]["layout"]["xaxis"]["type"] == "category"
+    # Pesos y piezas van en gráficas separadas porque sus escalas son muy distintas
+    piezas = next(f for f in figuras if f["layout"].get("title", {}).get("text") == "Por canal (piezas)")
+    assert len(piezas["data"]) == 1
 
 
 def test_umbrales_reclasifican_el_listado(datos):

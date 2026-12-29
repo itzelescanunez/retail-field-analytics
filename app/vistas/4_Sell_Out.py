@@ -188,8 +188,8 @@ if not df_canal.empty:
         fig.update_layout(title="Por canal (monto)", height=350, showlegend=False)
         st.plotly_chart(fig, width="stretch")
     with col2:
-        fig = px.bar(df_canal, x="canal", y=["monto_total", "piezas_total"], barmode="group")
-        fig.update_layout(xaxis_title="", height=350)
+        fig = px.bar(df_canal, x="canal", y="piezas_total", color_discrete_sequence=["#7C3AED"])
+        fig.update_layout(title="Por canal (piezas)", xaxis_title="", yaxis_title="Piezas", height=350)
         st.plotly_chart(fig, width="stretch")
 
 st.divider()
@@ -201,7 +201,7 @@ df_comp = k.comparativo_anual(df_cliente, mes_fin)
 if not df_comp.empty:
     fig = px.bar(df_comp, x="anio", y="monto", color_discrete_sequence=["#0057FF"], text="monto")
     fig.update_traces(texttemplate="$%{text:,.0f}", textposition="outside")
-    fig.update_layout(xaxis_title="Año", yaxis_title="$", height=350)
+    fig.update_layout(xaxis_title="Año", xaxis_type="category", yaxis_title="$", height=350)
     st.plotly_chart(fig, width="stretch")
 
 st.divider()
